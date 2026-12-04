@@ -188,8 +188,39 @@ function render(data) {
   }).join("");
 }
 
+const BACKUP_KEY = "runbot-watch-config";
+let restoreTried = false;
+
+function readBackup() {
+  try { return JSON.parse(localStorage.getItem(BACKUP_KEY)); } catch { return null; }
+}
+
+function writeBackup(cfg) {
+  try { localStorage.setItem(BACKUP_KEY, JSON.stringify(cfg)); } catch { /* private window, storage blocked */ }
+}
+
+// fresh app (new install, config file lost): nothing watched and nothing set up
+const isBlank = (cfg) => !cfg.branches.length && !cfg.github_login && !cfg.git_repos && !cfg.push_suffix && !cfg.discord_webhook;
+
+async function restoreBackup(backup) {
+  const settings = {};
+  for (const f of FIELDS) if (f in backup) settings[f] = backup[f];
+  await post("/api/config", settings);
+  for (const branch of backup.branches || []) await post("/api/branch/add", { branch });
+}
+
 async function load() {
-  render(await (await fetch("/api/state")).json());
+  const data = await (await fetch("/api/state")).json();
+  if (!restoreTried) {
+    restoreTried = true;
+    const backup = readBackup();
+    if (backup && isBlank(data.config) && !isBlank({ branches: [], ...backup })) {
+      await restoreBackup(backup);
+      return load();
+    }
+  }
+  writeBackup(data.config);
+  render(data);
 }
 
 $("add").addEventListener("submit", async (e) => {
