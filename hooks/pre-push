@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# runbot-watch: tell Runbot Watch which branch is being pushed.
+# The app decides whether to watch it (suffix filter in its settings).
+# Never blocks or fails the push, even when the app is not running.
+PORT="${RUNBOT_WATCH_PORT:-8787}"
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [[ "$local_sha" =~ ^0+$ ]] && continue  # branch deletion
+    branch="${remote_ref#refs/heads/}"
+    if ! resp="$(curl -s -m 2 -X POST -H 'Content-Type: application/json' \
+            -d "{\"branch\":\"$branch\"}" "http://127.0.0.1:$PORT/api/push" 2>/dev/null)"; then
+        echo "runbot-watch: app not running on port $PORT, $branch not watched" >&2
+    elif [[ "$resp" == *'"watched": false'* ]]; then
+        echo "runbot-watch: $branch skipped (does not match the suffix filter)" >&2
+    else
+        echo "runbot-watch: watching $branch" >&2
+    fi
+done
+exit 0
