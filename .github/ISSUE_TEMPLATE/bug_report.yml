@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Watch branch `master-...`
+        2. Push a commit that fails a test
+        3. No notification
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Runbot Watch version
+      description: Content of `~/.local/share/runbot-watch/VERSION`
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS / desktop
+      placeholder: Ubuntu 24.04, GNOME
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Output of `journalctl --user -u runbot-watch -n 50`. Remove any Discord webhook URL.
+      render: text

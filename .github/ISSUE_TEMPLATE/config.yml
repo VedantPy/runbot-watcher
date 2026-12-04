@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Runbot itself is broken or slow
+    url: https://runbot.odoo.com
+    about: Runbot Watch only reads runbot; report runbot problems to the runbot team.
