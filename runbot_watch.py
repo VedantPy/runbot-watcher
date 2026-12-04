@@ -264,11 +264,13 @@ def notify(title, body, url, urgency):
         return
 
     def run():
-        out = subprocess.run(
+        res = subprocess.run(
             ["notify-send", "-a", "Runbot Watch", "-u", urgency, "--action=open=Open runbot", title, body],
             capture_output=True, text=True,
-        ).stdout.strip()
-        if out == "open":
+        )
+        if res.returncode:  # e.g. no session bus: started outside the desktop session
+            print(f"notify-send failed: {res.stderr.strip()}", flush=True)
+        if res.stdout.strip() == "open":
             subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     threading.Thread(target=run, daemon=True).start()
