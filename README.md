@@ -29,12 +29,6 @@ These are already there on a standard Ubuntu desktop.
 
 Download the latest release and run the installer:
 
-```bash
-curl -fsSL https://github.com/VedantPy/runbot-watch/releases/latest/download/runbot-watch.tar.gz | tar xz
-./runbot-watch/install.sh
-rm -rf runbot-watch   # optional: the app was copied to ~/.local/share/runbot-watch
-```
-
 Or download `runbot-watch.tar.gz` from the
 [Releases](https://github.com/VedantPy/runbot-watch/releases) page, extract it,
 and run `./install.sh` from the extracted folder.
