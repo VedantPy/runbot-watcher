@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Python compiles
+        run: python -m py_compile runbot_watch.py
+      - name: Ruff
+        run: pip install ruff==0.8.4 && ruff check runbot_watch.py
+      - name: UI script syntax
+        run: |
+          python -c "import re; print(re.search(r'<script>(.*)</script>', open('ui.html').read(), re.S).group(1))" > "$RUNNER_TEMP/ui.js"
+          node --check "$RUNNER_TEMP/ui.js"
+      - name: Shell scripts syntax
+        run: bash -n install.sh make-release.sh hooks/pre-push
+      - name: Release archive builds
+        run: ./make-release.sh && tar -tzf dist/runbot-watch.tar.gz
