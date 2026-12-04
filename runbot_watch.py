@@ -5,11 +5,13 @@ Usage: runbot-watch [--port 8787]
 Serves a local UI on http://127.0.0.1:<port> and polls runbot in the background.
 """
 import argparse
+import datetime
 import json
 import shutil
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,10 +31,14 @@ DEFAULT_CONFIG = {
     "sound_success": "",  # empty = built-in sounds/success.mp3
     "discord_webhook": "",
     "push_suffix": "",  # git hook: only watch pushed branches ending with one of these (comma separated)
+    "github_login": "",  # sync: watch the bundles of this user's open (or draft) PRs
+    "git_repos": "",  # sync: local repos (comma separated paths) whose branches are matched against runbot
     "branches": [],
 }
 FINISHED_STATES = ("running", "done")  # "running" = tests over, the db is kept alive
 FAILED_RESULTS = ("ko", "killed")
+GITHUB_REPOS = ("odoo/odoo", "odoo/enterprise")
+SYNC_MAX_AGE = datetime.timedelta(days=14)  # local branches: only bundles with a batch this recent
 
 lock = threading.Lock()
 wake = threading.Event()
@@ -131,6 +137,76 @@ def poll():
                 state[name] = new
     with lock:
         save_json(STATE_PATH, state)
+
+
+def split_list(value):
+    return [x.strip() for x in value.split(",") if x.strip()]
+
+
+def github_pr_bundles():
+    """Bundles of the open (draft included) PRs of the configured GitHub login."""
+    login = config["github_login"].strip()
+    if not login:
+        return []
+    query = f"is:pr is:open author:{login} " + " ".join(f"repo:{r}" for r in GITHUB_REPOS)
+    url = "https://api.github.com/search/issues?" + urllib.parse.urlencode({"q": query, "per_page": 100})
+    req = urllib.request.Request(url, headers={"User-Agent": "runbot-watch", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            items = json.load(resp)["items"]
+    except urllib.error.HTTPError as e:
+        if e.code == 422:
+            raise RuntimeError(f"GitHub user {login!r} not found") from None
+        if e.code in (403, 429):
+            raise RuntimeError("GitHub rate limit reached, try again in a minute") from None
+        raise
+    prs = [f"{i['repository_url'].rsplit('/', 1)[1]}:{i['number']}" for i in items]
+    return api("bundle", pr=",".join(prs)) if prs else []
+
+
+def local_branch_bundles():
+    """Bundles of the local branches (ending with the push suffix, if set) built on runbot recently."""
+    suffixes = tuple(split_list(config["push_suffix"]))
+    names = set()
+    for repo in split_list(config["git_repos"]):
+        out = subprocess.run(
+            ["git", "-C", str(Path(repo).expanduser()), "for-each-ref", "--format=%(refname:short)", "refs/heads"],
+            capture_output=True, text=True,
+        )
+        if out.returncode:
+            raise RuntimeError(f"{repo}: {out.stderr.strip() or 'not a git repository'}")
+        names.update(n for n in out.stdout.split() if not suffixes or n.endswith(suffixes))
+    names = sorted(names)
+    bundles = []
+    for i in range(0, len(names), 50):
+        bundles += api("bundle/" + ",".join(names[i:i + 50]), project_id=config["project_id"])
+    limit = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) - SYNC_MAX_AGE  # runbot dates are UTC
+    return [
+        b for b in bundles
+        if b.get("last_batch")
+        and datetime.datetime.strptime(b["last_batch"]["create_date"], "%Y-%m-%d %H:%M:%S") >= limit
+    ]
+
+
+def sync():
+    """Watch the user's bundles found on runbot, return the names added and the errors met."""
+    found, errors = [], []
+    for label, source in (("GitHub PRs", github_pr_bundles), ("Local branches", local_branch_bundles)):
+        try:
+            found += source()
+        except Exception as e:
+            errors.append(f"{label}: {e}")
+    names = sorted({
+        b["name"] for b in found
+        if not b.get("is_base") and b.get("project_id") == config["project_id"]
+    })
+    with lock:
+        added = [n for n in names if n not in config["branches"]]
+        config["branches"] += added
+        save_json(CONFIG_PATH, config)
+    if added:
+        wake.set()
+    return {"added": added, "errors": errors}
 
 
 def poll_loop():
@@ -240,6 +316,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Content-Type") != "application/json":
             return self.reply({"error": "json only"}, code=415)
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
+        if self.path == "/api/sync":  # network calls, outside the lock
+            return self.reply(sync())
         with lock:
             if self.path == "/api/branch/add":
                 name = data.get("branch", "").strip()
@@ -247,7 +325,7 @@ class Handler(BaseHTTPRequestHandler):
                     config["branches"].append(name)
             elif self.path == "/api/push":  # from the git pre-push hook
                 name = data.get("branch", "").strip()
-                suffixes = [x.strip() for x in config["push_suffix"].split(",") if x.strip()]
+                suffixes = split_list(config["push_suffix"])
                 if not name or (suffixes and not name.endswith(tuple(suffixes))):
                     return self.reply({"watched": False})
                 if name not in config["branches"]:
@@ -274,6 +352,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in ("/api/branch/add", "/api/push", "/api/refresh", "/api/config"):
             wake.set()
         self.reply({"ok": True})
+        return None
 
 
 def main():
