@@ -17,8 +17,15 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
-  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
-  h1 { font-size: 20px; margin: 0 0 20px; }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 48px; min-height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; justify-content: space-between; margin: 0 0 20px; }
+  h1 { font-size: 20px; margin: 0; }
+  button.icon { border: none; background: none; color: var(--muted); font-size: 20px; line-height: 1; padding: 6px 8px; }
+  button.icon:hover { color: var(--text); }
+  #bundles { flex: 1; display: flex; flex-direction: column; }
+  #bundles:has(> .empty) { justify-content: center; }
+  #bundles:not(:has(> .empty)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-content: start; }
+  @media (max-width: 760px) { #bundles:not(:has(> .empty)) { grid-template-columns: 1fr; } }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 28px 0 10px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
   form.row, .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -33,22 +40,30 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.link { border: none; background: none; color: var(--muted); padding: 4px 6px; }
   button.link:hover { color: var(--ko); }
-  .bundle { margin-bottom: 10px; }
+  .bundle { min-width: 0; }
   .bundle-head { display: flex; align-items: center; gap: 10px; }
-  .bundle-head a { color: var(--text); font-weight: 600; text-decoration: none; word-break: break-all; }
+  .bundle-head a { color: var(--text); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }  /* wrap at dashes first */
   .bundle-head a:hover { text-decoration: underline; }
   .meta { color: var(--muted); font-size: 12px; margin-left: auto; white-space: nowrap; }
   .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--muted); }
   .s-ok { background: var(--ok); } .s-warn { background: var(--warn); } .s-ko { background: var(--ko); }
   .s-running { background: var(--run); animation: pulse 1.4s infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
-  .triggers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .triggers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; min-height: 24px; }  /* one chip row: cards stay 2 lines high */
   .chip {
     display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 8px;
     border: 1px solid var(--border); border-radius: 999px; color: var(--text); text-decoration: none;
   }
   .chip .dot { width: 7px; height: 7px; }
   .empty { color: var(--muted); text-align: center; padding: 24px; }
+  dialog {
+    width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text);
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  .dialog-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .dialog-head h2 { margin: 0; }
+  dialog .settings { border: none; border-radius: 0; }
   .settings { display: grid; grid-template-columns: 180px 1fr; gap: 10px 14px; align-items: center; }
   .settings label { color: var(--muted); }
   @media (max-width: 560px) { .settings { grid-template-columns: 1fr; } .meta { display: none; } }
@@ -58,7 +73,10 @@
 </head>
 <body>
 <main>
-  <h1>Runbot Watch</h1>
+  <header>
+    <h1>Runbot Watch</h1>
+    <button type="button" class="icon" id="open-settings" title="Settings" aria-label="Settings">⚙</button>
+  </header>
 
   <form class="row" id="add">
     <input type="text" id="branch" placeholder="Branch name, e.g. master-fix-pos-receipt-vpan" autocomplete="off">
@@ -69,7 +87,12 @@
   <h2>Watched bundles</h2>
   <div id="bundles"></div>
 
-  <h2>Settings</h2>
+</main>
+<dialog id="settings-dialog">
+  <div class="dialog-head">
+    <h2>Settings</h2>
+    <button type="button" class="icon" id="close-settings" title="Close" aria-label="Close">✕</button>
+  </div>
   <form class="card settings" id="settings">
     <label for="runbot_url">Runbot URL</label><input type="text" id="runbot_url">
     <label for="project_id">Project id</label><input type="number" id="project_id" min="1">
@@ -93,12 +116,12 @@
     <span></span>
     <div class="row"><button class="primary">Save</button><span class="saved" id="saved">Saved</span></div>
   </form>
-</main>
+</dialog>
 <script>
 const FIELDS = ["runbot_url", "project_id", "interval_minutes", "notify_warn", "notify_success", "sound_fail", "sound_success", "discord_webhook", "push_suffix"];
 const LABEL = { ok: "green", warn: "warnings", ko: "failed", running: "running", missing: "not found on runbot" };
 const $ = (id) => document.getElementById(id);
-let settingsLoaded = false;
+let config = null;
 
 const post = (path, data = {}) => fetch(path, {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
@@ -113,25 +136,31 @@ function ago(ts) {
   return m < 1 ? "just now" : `${m} min ago`;
 }
 
-function render({ config, state }) {
-  if (!settingsLoaded) {
-    for (const f of FIELDS) {
-      const el = $(f);
-      el.type === "checkbox" ? (el.checked = config[f]) : (el.value = config[f]);
-    }
-    settingsLoaded = true;
+function fillSettings() {
+  for (const f of FIELDS) {
+    const el = $(f);
+    el.type === "checkbox" ? (el.checked = config[f]) : (el.value = config[f]);
   }
+}
+
+function render(data) {
+  const state = data.state;
+  config = data.config;
   const box = $("bundles");
   if (!config.branches.length) {
     box.innerHTML = `<div class="card empty">No branch watched yet. Add one above.</div>`;
     return;
   }
-  box.innerHTML = config.branches.map((name) => {
+  // latest batch (push) first; branches not checked yet have no date and go on top
+  const date = (name) => (state[name] && state[name].batch_date) || "~";
+  const branches = [...config.branches].sort((a, b) => date(b).localeCompare(date(a)));
+  box.innerHTML = branches.map((name) => {
     const s = state[name] || { status: "pending" };
     const title = s.url ? `<a href="${esc(s.url)}" target="_blank">${esc(name)}</a>` : `<span>${esc(name)}</span>`;
     const chips = (s.triggers || []).map((t) => {
       const st = ["ko", "killed"].includes(t.result) ? "ko" : t.result === "warn" ? "warn"
         : ["running", "done"].includes(t.state) ? "ok" : "running";
+      if (st === "ok") return "";  // green builds: only the problems are worth a chip
       return `<a class="chip" href="${esc(t.url)}" target="_blank"><span class="dot s-${st}"></span>${esc(t.name)}</a>`;
     }).join("");
     return `<div class="card bundle">
@@ -141,7 +170,7 @@ function render({ config, state }) {
         <span class="meta">${LABEL[s.status] || "waiting for first check"}${s.updated ? " · checked " + ago(s.updated) : ""}</span>
         <button class="link" data-remove="${esc(name)}" title="Stop watching">✕</button>
       </div>
-      ${chips ? `<div class="triggers">${chips}</div>` : ""}
+      <div class="triggers">${chips}</div>
     </div>`;
   }).join("");
 }
@@ -170,6 +199,17 @@ $("bundles").addEventListener("click", async (e) => {
   if (name) { await post("/api/branch/remove", { branch: name }); load(); }
 });
 
+$("open-settings").addEventListener("click", () => {
+  if (config) fillSettings();
+  $("settings-dialog").showModal();
+});
+
+$("close-settings").addEventListener("click", () => $("settings-dialog").close());
+
+$("settings-dialog").addEventListener("click", (e) => {
+  if (e.target === $("settings-dialog")) $("settings-dialog").close();
+});
+
 $("settings").addEventListener("click", (e) => {
   if (e.target.dataset.test) post("/api/test-sound", { kind: e.target.dataset.test });
   if (e.target.dataset.alert) post("/api/test-alert", { status: e.target.dataset.alert });
@@ -183,6 +223,7 @@ $("settings").addEventListener("submit", async (e) => {
     data[f] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
   }
   await post("/api/config", data);
+  Object.assign(config, data);
   $("saved").classList.add("show");
   setTimeout(() => $("saved").classList.remove("show"), 1500);
 });
