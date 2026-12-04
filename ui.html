@@ -56,6 +56,9 @@
   }
   .chip .dot { width: 7px; height: 7px; }
   .empty { color: var(--muted); text-align: center; padding: 24px; }
+  .empty button { margin-top: 12px; }
+  .sync-msg { margin-top: 8px; font-size: 12px; }
+  .sync-msg.error { color: var(--ko); }
   dialog {
     width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0;
     border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text);
@@ -99,6 +102,10 @@
     <label for="interval_minutes">Check every (min)</label><input type="number" id="interval_minutes" min="1">
     <label for="push_suffix">Watch pushed branches ending with</label>
     <input type="text" id="push_suffix" placeholder="-vpan (comma separated, empty = every pushed branch)">
+    <label for="github_login">Sync: GitHub login</label>
+    <input type="text" id="github_login" placeholder="your login, to sync the bundles of your open / draft PRs" autocomplete="off">
+    <label for="git_repos">Sync: local git repos</label>
+    <input type="text" id="git_repos" placeholder="~/odoo/community, ~/odoo/enterprise (branches built in the last 14 days)">
     <label for="notify_warn">Alert on warnings</label><div><input type="checkbox" id="notify_warn"></div>
     <label for="notify_success">Alert when green</label><div><input type="checkbox" id="notify_success"></div>
     <label for="sound_fail">Fail sound</label>
@@ -118,7 +125,7 @@
   </form>
 </dialog>
 <script>
-const FIELDS = ["runbot_url", "project_id", "interval_minutes", "notify_warn", "notify_success", "sound_fail", "sound_success", "discord_webhook", "push_suffix"];
+const FIELDS = ["runbot_url", "project_id", "interval_minutes", "notify_warn", "notify_success", "sound_fail", "sound_success", "discord_webhook", "push_suffix", "github_login", "git_repos"];
 const LABEL = { ok: "green", warn: "warnings", ko: "failed", running: "running", missing: "not found on runbot" };
 const $ = (id) => document.getElementById(id);
 let config = null;
@@ -148,7 +155,13 @@ function render(data) {
   config = data.config;
   const box = $("bundles");
   if (!config.branches.length) {
-    box.innerHTML = `<div class="card empty">No branch watched yet. Add one above.</div>`;
+    if (!box.querySelector(".empty")) {  // keep the sync message across refreshes
+      box.innerHTML = `<div class="card empty">
+        <div>No branch watched yet. Add one above, or sync your bundles from runbot.</div>
+        <button type="button" class="primary" id="sync" title="Open / draft PRs of your GitHub login, and local branches built in the last 14 days">Sync from runbot</button>
+        <div class="sync-msg" id="sync-msg"></div>
+      </div>`;
+    }
     return;
   }
   // latest batch (push) first; branches not checked yet have no date and go on top
@@ -194,7 +207,36 @@ $("refresh").addEventListener("click", async () => {
   setTimeout(load, 3000);
 });
 
+async function syncFromRunbot(button) {
+  const msg = $("sync-msg");
+  if (!config.github_login.trim() && !config.git_repos.trim()) {
+    msg.className = "sync-msg error";
+    msg.textContent = "Set your GitHub login or local git repos in Settings (⚙) first.";
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "Syncing…";
+  msg.className = "sync-msg";
+  msg.textContent = "";
+  try {
+    const { added, errors } = await (await post("/api/sync")).json();
+    if (added.length) {
+      load();
+      setTimeout(load, 3000);
+      return;
+    }
+    msg.className = errors.length ? "sync-msg error" : "sync-msg";
+    msg.textContent = errors.length ? errors.join(" · ") : "No open PR or recently built branch found on runbot.";
+  } catch {
+    msg.className = "sync-msg error";
+    msg.textContent = "Sync failed: is Runbot Watch still running?";
+  }
+  button.disabled = false;
+  button.textContent = "Sync from runbot";
+}
+
 $("bundles").addEventListener("click", async (e) => {
+  if (e.target.id === "sync") return syncFromRunbot(e.target);
   const name = e.target.dataset.remove;
   if (name) { await post("/api/branch/remove", { branch: name }); load(); }
 });
